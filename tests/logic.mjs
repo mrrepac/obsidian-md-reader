@@ -290,6 +290,7 @@ const done = [];
 esc.plugin = {
   isFullscreen: () => esc._fs,
   setFullscreen: () => { esc._fs = false; },
+  syncNativeNavbar: (hidden) => { esc._navbarHidden = hidden; },
   restoreSidebars: () => done.push('panels'),
   exitReader: (l) => done.push('exit:' + l.id),
 };
@@ -298,6 +299,7 @@ ok('escape: спрятанный хром распознан', esc.chromeHidden(
 esc.onEscape();
 eq('escape: первый шаг вернул интерфейс', [Array.from(body), done], [[], ['panels']]);
 ok('escape: хром помечен показанным вручную', esc.plugin._chromeShown === true);
+ok('escape: возвращаем нижнюю панель', esc._navbarHidden === false);
 ok('escape: прятать больше нечего', !esc.chromeHidden());
 esc.onEscape();
 eq('escape: второй шаг выходит из чтения', done, ['panels', 'exit:L']);

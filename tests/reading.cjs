@@ -97,7 +97,7 @@ const css = readFileSync(join(__dirname, '../styles.css'), 'utf8');
         } },
       }, { get: (o, k) => o[k] || Stub });
       const exports = new Function('require', 'module', source + '\nreturn { ReaderView, MdReaderPlugin, DEFAULT_SETTINGS, anchorMatch, anchorSourceText };')(() => api, { exports: {} });
-      Object.assign(window, exports);
+      Object.assign(window, exports, { platform: api.Platform });
       window.rawBook = Array.from({ length: 180 }, (_, i) => `Paragraph ${i}: ` + `This is passage number ${i}, with enough ordinary text to fill a reading line. `.repeat(8)).join('\n\n');
       const bookFile = new TFile('book.md');
       const app = { vault: { cachedRead: async () => window.rawBook, getAbstractFileByPath: () => bookFile }, metadataCache: { getFileCache: () => null },
@@ -297,6 +297,40 @@ const css = readFileSync(join(__dirname, '../styles.css'), 'utf8');
     });
     await check('issue #1: closing during a read also preserves saved progress', () =>
       JSON.stringify(plugin.db['book.md']) === JSON.stringify(beforeInterruptedRead) && !view.content.isConnected && view.content.innerHTML === beforeInterruptedMarkup);
+    // Issue #6: emulate Obsidian reattaching the phone bar after keyboard dismissal.
+    await check('issue #6: native navbar follows immersive reading and center taps', async () => {
+      Object.assign(platform, { isMobile: true, isDesktop: false });
+      const parent = document.body.createDiv();
+      const bar = parent.createDiv();
+      const nav = {
+        containerEl: bar,
+        get isVisible() { return bar.isConnected; },
+        hide() { bar.remove(); },
+        show() { parent.append(bar); },
+      };
+      plugin.app.mobileNavbar = nav;
+      plugin.app.hasNativeNavbar = () => true;
+      plugin.settings.immersive = true;
+      delete plugin.applyImmersive; // use the real implementation
+      plugin.applyImmersive(leaf);
+      if (nav.isVisible) return 'visible on entry';
+      nav.show();
+      await Promise.resolve(); // let the real MutationObserver run
+      if (nav.isVisible) return 'visible after keyboard dismissal';
+      view.toggleControls();
+      await Promise.resolve();
+      if (!nav.isVisible) return 'hidden after center tap';
+      view.toggleControls();
+      if (nav.isVisible) return 'visible after second tap';
+      const other = { view: { getViewType: () => 'markdown' } };
+      plugin.applyImmersive(other);
+      await Promise.resolve();
+      if (!nav.isVisible) return 'hidden after leaving reader';
+      nav.hide();
+      plugin.applyImmersive(leaf);
+      plugin.applyImmersive(other);
+      return !nav.isVisible || 'restored a bar hidden by Obsidian';
+    });
     console.log(`${results.length} reading integration checks passed`);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
