@@ -2772,6 +2772,7 @@ class ReaderView extends ItemView {
       const hidden = doc.body.classList.toggle('hr-chrome-hidden');
       // выбор запоминаем: иначе уход на соседнюю вкладку и обратно снова прятал бы хром
       this.plugin._chromeShown = !hidden;
+      this.plugin.syncNativeNavbar(hidden);
     } else if (this.viewport) {
       this.viewport.classList.toggle('hr-hide-ui');
     }
@@ -2801,6 +2802,7 @@ class ReaderView extends ItemView {
     if (this.plugin) this.plugin.setFullscreen(doc, false);
     doc.body.classList.remove('hr-immersive', 'hr-chrome-hidden');
     if (this.plugin) {
+      this.plugin.syncNativeNavbar(false);
       this.plugin._chromeShown = true; // показали руками — сам больше не прячется
       if (this.plugin._immersiveDoc === doc) this.plugin._immersiveDoc = null;
       if (this.plugin.restoreSidebars) this.plugin.restoreSidebars();
@@ -4367,6 +4369,7 @@ class MdReaderPlugin extends Plugin {
     // их свёрнутыми, и вернуть их было бы уже некому
     this.restoreSidebars();
     this.saveData(this.dataBlob());
+    this.syncNativeNavbar(false);
     this.setSysStatusBar(false); // вернуть системную панель, если прятали
     this.setFullscreen(document, false); // и окно из полного экрана
     if (this._immersiveDoc && this._immersiveDoc !== document) this.setFullscreen(this._immersiveDoc, false);
@@ -4791,6 +4794,7 @@ class MdReaderPlugin extends Plugin {
     }
     const doc = this.docForLeaf(target);
     this.setFullscreen(doc, false);
+    this.syncNativeNavbar(false);
     this.setSysStatusBar(false);
     this._chromeShown = false;
     this.markReaderTabs(null);
@@ -4858,6 +4862,44 @@ class MdReaderPlugin extends Plugin {
     this._tabsEl = tabs;
   }
 
+  // Obsidian 1.16 renders the phone navbar outside the web view.
+  syncNativeNavbar(hidden) {
+    if (!Platform.isMobile) return;
+    const nav = this.app.mobileNavbar;
+    const hide = hidden && typeof this.app.hasNativeNavbar === 'function'
+      && this.app.hasNativeNavbar() && nav
+      && typeof nav.hide === 'function' && typeof nav.show === 'function';
+    if (hide && this._watchedNavbar === nav) return;
+    this._releaseNavbar?.();
+    if (!hide) return;
+
+    // Obsidian reattaches the bar after keyboard dismissal or search.
+    // Watch direct children only, and restore only a bar we actually hid.
+    const parent = this.app.dom?.appContainerEl || nav.containerEl?.parentElement;
+    let observer;
+    let didHide = false;
+    const hideIfVisible = () => {
+      if (nav.isVisible) {
+        nav.hide();
+        didHide = true;
+      }
+    };
+    if (parent && nav.containerEl) {
+      observer = new MutationObserver(() => {
+        if (nav.containerEl.parentElement === parent) hideIfVisible();
+      });
+      observer.observe(parent, { childList: true });
+    }
+    this._watchedNavbar = nav;
+    this._releaseNavbar = () => {
+      observer?.disconnect();
+      this._watchedNavbar = null;
+      this._releaseNavbar = null;
+      if (didHide && this.app.mobileNavbar === nav) nav.show();
+    };
+    hideIfVisible();
+  }
+
   applyImmersive(leaf) {
     // без аргумента (обновление настроек) спрашиваем активный ридер, а не
     // устаревшее workspace.activeLeaf: активна не наша вьюха — иммерсив и не нужен
@@ -4897,6 +4939,7 @@ class MdReaderPlugin extends Plugin {
     else this.restoreSidebars();
     // системная панель ОС (моб.): прячем пока активен иммерсивный ридер и включена опция
     if (Platform.isMobile) this.setSysStatusBar(on && this.settings.hideMobileBar);
+    this.syncNativeNavbar(on && !this._chromeShown);
     // ушли из ридера — вернуть окно из полного экрана (на выход жест не нужен)
     if (Platform.isDesktop && !isReader) this.setFullscreen(doc, false);
   }
